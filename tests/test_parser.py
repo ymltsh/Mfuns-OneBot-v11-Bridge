@@ -44,8 +44,10 @@ def test_parse_mention(mention_notify):
     assert ev.mentions == []                            # 实测无 at 用户 ID 字段
     assert ev.resource_type == "feed"
     assert ev.resource_id == 1215365
+    assert ev.comment_id == 1215365                     # 实测 content_id 即评论 ID
+    assert ev.message_id == "1215365"                   # 回传 Reply id 命中真实评论
     assert "@微信没烦恼" in ev.content
-    assert "[s-7]" in ev.content                       # 表情代码保留原文
+    assert "[s-7]" in ev.content                        # 表情代码保留原文
 
 
 def test_parse_like(like_notify):

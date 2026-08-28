@@ -314,6 +314,18 @@ class MfunsClient:
         )
         return f"r{comment_id}-{len(text)}"
 
+    async def get_comment(self, comment_id: int) -> dict:
+        """按评论 ID 反查评论详情（含 comment_area_id，供楼层评论回退用）。
+
+        提及通知的 content_id 是评论 ID（实测），当该评论已删除或无法直接回复时，
+        用它反查出所属评论区，改发楼层评论。
+        """
+        data = await self.get("/v1/comment/get", id=int(comment_id))
+        comment = (data or {}).get("comment")
+        if not comment:
+            raise MfunsError(-1, f"评论 {comment_id} 不存在")
+        return comment
+
     async def upload_image(self, data: bytes, filename: str) -> str:
         """上传图片字节到用户媒体库，返回相对路径 /static/xxx.jpg（评论 images 用）。
 

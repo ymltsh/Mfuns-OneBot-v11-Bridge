@@ -215,18 +215,28 @@ class NotificationParser:
             f"notify:{ntype}:{notification.sender_user_id}:{notification.created_at}"
             f":{params.comment_id}:{_hash_id(text)}"
         )
+        if event_type == "mention":
+            # 实测：提及通知（notify_type=3, type="评论回复@"）的 content_id 是
+            # 评论 ID，而非资源 ID；notify_params 不含 comment_id。把该评论 ID
+            # 用作 comment_id / message_id，AstrBot 回传的 Reply id 才能命中
+            # 真实评论（否则会拿通知 ID 调 create_reply 导致"评论不存在"）。
+            comment_id = resource_id
+            message_id = str(comment_id) if comment_id is not None else str(notification.id)
+        else:
+            comment_id = params.comment_id
+            message_id = str(params.comment_id or notification.id or _hash_id(event_id))
         return NotifyEvent(
             event_id=event_id,
             event_type=event_type,
             timestamp=int(notification.created_at or 0),
             sender_user_id=notification.sender_user_id,
             sender_name=(sender.name if sender else "") or "",
-            message_id=str(params.comment_id or notification.id or _hash_id(event_id)),
+            message_id=message_id,
             content=content,
             content_parts=parts,
             mentions=list(params.at_user_ids or []),
             reply_comment_id=params.reply_id,
-            comment_id=params.comment_id,
+            comment_id=comment_id,
             resource_type=resource_type,
             resource_id=int(resource_id) if resource_id is not None else None,
             raw=raw,

@@ -121,19 +121,27 @@ class BridgeApp:
         return ok_result(echo, {"message_id": mid})
 
     def _on_notify_event(self, event: Any) -> None:
-        """记录评论/提及事件的评论上下文：资源 ID → 最新评论 ID（供回复用）。"""
-        if event.event_type in ("comment", "mention") and event.comment_id and event.resource_id:
+        """记录评论/提及事件的评论上下文：资源 ID → 最新评论 ID（供回复用）。
+
+        评论：content_id=资源 ID → comment_id=新评论 ID；
+        提及：content_id 与 comment_id 同为评论 ID（实测 content_id 即评论 ID）。
+        """
+        if event.event_type == "comment" and event.comment_id and event.resource_id:
             self._comment_ctx[int(event.resource_id)] = int(event.comment_id)
+        elif event.event_type == "mention" and event.comment_id:
+            cid = int(event.comment_id)
+            self._comment_ctx[cid] = cid
 
     async def _reply_comment(self, echo: Any, params: dict) -> dict:
-        """评论回复：OneBot group_id（=Mfuns 资源 ID）→ 回复对应评论。
+        """评论回复：OneBot group_id（=Mfuns 资源 ID 或评论 ID）→ 回复对应评论。
 
-        纯文本：优先用 AstrBot 回传的 reply 段评论 ID（其次是最近通知的评论上下文）调
+        纯文本：优先用 AstrBot 回传的 reply 段评论 ID（其次最近通知的评论上下文）调
         create_reply（二级回复，评论者会收到回复通知，楼层评论不会通知）；
         带图：create_reply 仅支持文本（工具接口限制，与 Mfuns_Flutter 一致），
         故带图时改发楼层评论（/v1/comment/create，图片先经 /v1/media/upload_image
         转平台 /static/ 路径再随 images 提交）；
-        无上下文或原评论已删除时同样回退为楼层评论。
+        无上下文或原评论已删除时同样回退为楼层评论。楼层评论前先按资源 ID 解析
+        评论区；若 group_id 实为评论 ID（提及通知），则反查评论所属评论区。
         """
         from .onebot.message import extract_reply_id, message_to_text_and_images
         from .onebot.websocket import fail_result, ok_result
@@ -146,9 +154,18 @@ class BridgeApp:
         if not text and not images:
             return fail_result(echo, "空消息")
         reply_id = extract_reply_id(message)
-        comment_id = reply_id or self._comment_ctx.get(gid)
-        if comment_id and not images:
+        if reply_id and not images:
             # create_reply 仅支持文本：带图时无法携带，走下方楼层评论
+            try:
+                mid = await self._client.reply_comment(reply_id, text)
+                logger.info(
+                    "已回复 Mfuns 评论 %s（资源 %s）: %s", reply_id, gid, text[:50]
+                )
+                return ok_result(echo, {"message_id": mid})
+            except MfunsError as e:
+                logger.warning("回复评论 %s 失败（%s），回退为楼层评论", reply_id, e)
+        comment_id = self._comment_ctx.get(gid)
+        if comment_id and not images:
             try:
                 mid = await self._client.reply_comment(comment_id, text)
                 logger.info(
@@ -163,7 +180,7 @@ class BridgeApp:
                 uploaded.append(await self._client.upload_image_ref(ref))
             except Exception as e:
                 logger.warning("评论图片处理失败，忽略 %s: %s", str(ref)[:60], e)
-        area_id = await self._client.resolve_comment_area_id(gid)
+        area_id = await self._resolve_comment_area(gid, reply_id or comment_id)
         mid = await self._client.send_comment(area_id, text, images=uploaded or None)
         logger.info(
             "已回复 Mfuns 评论区 %s（资源 %s，%d 张图）: %s",
@@ -173,6 +190,31 @@ class BridgeApp:
             text[:50],
         )
         return ok_result(echo, {"message_id": mid})
+
+    async def _resolve_comment_area(
+        self, gid: int, comment_id_hint: int | None = None
+    ) -> int:
+        """解析评论区 ID：先按资源 ID 探测，失败时按评论 ID 反查。
+
+        提及通知的 group_id（=content_id）实为评论 ID，无法直接作为资源 ID 探测，
+        此时用评论详情接口反查出其 comment_area_id，保证楼层评论回退仍可发表。
+        """
+        try:
+            return await self._client.resolve_comment_area_id(gid)
+        except MfunsError as e:
+            logger.debug("按资源 ID %s 解析评论区失败: %s", gid, e)
+        for cid in dict.fromkeys(filter(None, (gid, comment_id_hint))):
+            try:
+                comment = await self._client.get_comment(cid)
+            except MfunsError as e:
+                logger.debug("评论 %s 反查失败: %s", cid, e)
+                continue
+            area = comment.get("comment_area_id")
+            if area:
+                return int(area)
+        raise MfunsError(
+            -1, f"资源 {gid} 不存在或没有评论区，且无法由评论 ID 反查评论区"
+        )
 
     async def run(self) -> None:
         self._build()

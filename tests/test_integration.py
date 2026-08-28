@@ -526,3 +526,100 @@ async def test_action_handler_comment_reply(tmp_config, tmp_path):
 
     await client.aclose()
     await client2.aclose()
+
+
+@pytest.mark.asyncio
+async def test_action_handler_mention_reply(tmp_config, tmp_path):
+    """提及（@）回复：message_id=评论 ID，回传 Reply id 直接命中真实评论。
+
+    实测提及通知（notify_type=3, type="评论回复@"）的 content_id 是评论 ID 而非
+    资源 ID；桥接把评论 ID 作为 message_id，AstrBot 回传后 create_reply 可命中。
+    create_reply 失败（评论已删）时回退楼层评论：group_id 实为评论 ID，需经
+    /v1/comment/get 反查 comment_area_id 再发楼层评论。
+    """
+    sent = {}
+
+    def mfuns_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/comment/create_reply":
+            if request.url.params.get("debug") is None:
+                sent["api"] = "create_reply"
+                sent["body"] = request.read().decode()
+            return _envelope(None)
+        if path == "/v1/comment/get":
+            cid = int(request.url.params.get("id", 0))
+            if cid in (1217451, 1215365):
+                return _envelope({"comment": {"id": cid, "comment_area_id": 285205}})
+            return httpx.Response(200, json={"code": 404, "msg": "评论不存在", "data": None})
+        if path == "/v1/comment/create":
+            sent["api"] = "create"
+            sent["body"] = request.read().decode()
+            return _envelope({"id": 1001})
+        if path in ("/v1/article/get", "/v1/video/get", "/v1/feeds/get"):
+            return httpx.Response(200, json={"code": 404, "msg": "没有找到", "data": None})
+        return _envelope(None)
+
+    client = MfunsClient(transport=httpx.MockTransport(mfuns_handler))
+    app = BridgeApp()
+    app._client = client
+
+    # 1) 提及回复主路径：Reply id = 评论 ID → create_reply 成功
+    r1 = await app._handle_action(
+        {
+            "action": "send_group_msg",
+            "params": {
+                "group_id": 1217451,
+                "message": [
+                    {"type": "reply", "data": {"id": "1217451"}},
+                    {"type": "text", "data": {"text": "最喜欢的是微风与少年那条"}},
+                ],
+            },
+            "echo": {"seq": 60},
+        }
+    )
+    assert r1["status"] == "ok"
+    assert sent["api"] == "create_reply"
+    rb1 = json.loads(sent["body"])
+    assert rb1["comment_id"] == 1217451
+
+    # 2) 评论被删：create_reply 404 → 回退楼层评论，反查评论评论区后发表
+    def fail_reply_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/comment/create_reply":
+            return httpx.Response(200, json={"code": 404, "msg": "评论不存在", "data": None})
+        if path == "/v1/comment/get":
+            cid = int(request.url.params.get("id", 0))
+            if cid in (1217451, 1215365):
+                return _envelope({"comment": {"id": cid, "comment_area_id": 285205}})
+            return httpx.Response(200, json={"code": 404, "msg": "评论不存在", "data": None})
+        if path == "/v1/comment/create":
+            sent["api"] = "create"
+            sent["body"] = request.read().decode()
+            return _envelope({"id": 1002})
+        if path in ("/v1/article/get", "/v1/video/get", "/v1/feeds/get"):
+            return httpx.Response(200, json={"code": 404, "msg": "没有找到", "data": None})
+        return _envelope(None)
+
+    client2 = MfunsClient(transport=httpx.MockTransport(fail_reply_handler))
+    app._client = client2
+    sent.clear()
+    r2 = await app._handle_action(
+        {
+            "action": "send_group_msg",
+            "params": {
+                "group_id": 1217451,
+                "message": [
+                    {"type": "reply", "data": {"id": "1217451"}},
+                    {"type": "text", "data": {"text": "评论没了就发楼层"}},
+                ],
+            },
+            "echo": {"seq": 61},
+        }
+    )
+    assert r2["status"] == "ok"
+    assert sent["api"] == "create"
+    cb2 = json.loads(sent["body"])
+    assert cb2["area_id"] == 285205
+
+    await client.aclose()
+    await client2.aclose()
