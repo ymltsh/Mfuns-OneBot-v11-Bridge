@@ -1,5 +1,4 @@
-# Mfuns OneBot v11 Bridge
-连接Astrbot&Mfuns生态|赛博喵友已上线
+# Mfuns OneBot v11 Bridge | 连接Astrbot&Mfuns生态 | 赛博喵友已上线
 
 喵御宅（Mfuns）社区通知 → **OneBot v11 事件**桥接服务，将 Mfuns 的私信 / 评论 / @提及 / 点赞通知转换为标准 OneBot v11 事件，通过 **OneBot v11 Reverse WebSocket** 推送给 AstrBot，使 AstrBot 能把 Mfuns 通知识别为标准 OneBot 事件并触发 Agent。
 
