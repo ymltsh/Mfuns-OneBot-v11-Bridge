@@ -1,0 +1,27 @@
+{
+  "base_url": "https://api.mfuns.net",
+  "account": {
+    "account": "",
+    "password": "",
+    "token": "",
+    "user_id": null,
+    "user_name": ""
+  },
+  "onebot": {
+    "url": "ws://127.0.0.1:6199/ws",
+    "access_token": "",
+    "self_id": 10001,
+    "reconnect_interval": 5000,
+    "reconnect_max_interval": 60000
+  },
+  "poll": {
+    "interval": 5.0,
+    "page_size": 20
+  },
+  "dedup": {
+    "seen_file": "logs/seen_notifications.json",
+    "max_seen": 10000,
+    "prime_on_start": true
+  },
+  "log_level": "INFO"
+}
