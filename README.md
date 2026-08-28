@@ -237,6 +237,6 @@ uv run pytest
 
 ## 参考
 
-- 接口实现基于真实 API 抓包验证（2026-08-27），并参考 Mfuns MCP 项目实测数据
+- Mfuns MCP 项目
 - [Mfuns 官方开放平台 API 文档](https://open.mfuns.net/api/)
 - [OneBot v11 规范](https://github.com/botuniverse/onebot-11)
